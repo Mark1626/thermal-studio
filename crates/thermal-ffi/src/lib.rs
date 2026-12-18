@@ -118,6 +118,16 @@ pub enum ImageRotation {
     Ccw90,
 }
 
+/// The part of a picture to keep, in pixels of the picture given to [`ImageSource`]. It is applied
+/// before rotation, so rotating doesn't change which part is kept.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ImageCrop {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
 #[derive(Clone, Copy, Debug, uniffi::Enum)]
 pub enum ImagePreset {
     Photo,
@@ -132,6 +142,8 @@ pub struct ImageSettings {
     pub width: i32,
     pub upscale: bool,
     pub rotation: ImageRotation,
+    /// `None` keeps the whole picture. Presets leave it unset.
+    pub crop: Option<ImageCrop>,
     pub auto_levels: bool,
     pub gamma: f32,
     pub contrast: f32,
@@ -167,6 +179,7 @@ pub fn image_preset(preset: ImagePreset) -> ImageSettings {
             thermal_raster::Rotation::Rot180 => ImageRotation::Rot180,
             thermal_raster::Rotation::Ccw90 => ImageRotation::Ccw90,
         },
+        crop: None,
         auto_levels: a.auto_levels,
         gamma: a.gamma,
         contrast: a.contrast,
@@ -203,6 +216,13 @@ fn split_settings(
             ImageRotation::Rot180 => thermal_raster::Rotation::Rot180,
             ImageRotation::Ccw90 => thermal_raster::Rotation::Ccw90,
         },
+        // Limited to the picture's bounds when rendering.
+        crop: s.crop.map(|c| thermal_raster::Crop {
+            x: c.x.max(0) as u32,
+            y: c.y.max(0) as u32,
+            width: c.width.max(1) as u32,
+            height: c.height.max(1) as u32,
+        }),
     };
     let adjust = Adjustments {
         auto_levels: s.auto_levels,
@@ -1009,6 +1029,33 @@ mod tests {
         let r = src.render(image_preset(ImagePreset::Neutral)).unwrap();
         assert_eq!((r.width, r.stride, r.height), (384, 48, 384));
         assert!(ImageSource::from_rgba(2, 2, vec![0; 3]).is_err());
+    }
+
+    #[test]
+    fn crop_keeps_part_of_the_picture() {
+        // Black left half, white right half.
+        let rgba = (0..8 * 4)
+            .flat_map(|i| match i % 8 < 4 {
+                true => [0, 0, 0, 255],
+                false => [255, 255, 255, 255],
+            })
+            .collect();
+        let src = ImageSource::from_rgba(8, 4, rgba).unwrap();
+        let crop = |x, y, width, height| ImageSettings {
+            crop: Some(ImageCrop {
+                x,
+                y,
+                width,
+                height,
+            }),
+            ..image_preset(ImagePreset::Neutral)
+        };
+        // The white half, enlarged to the full width.
+        let r = src.render(crop(4, 0, 4, 4)).unwrap();
+        assert_eq!((r.width, r.height, r.ink_ratio), (384, 384, 0.0));
+        // Out-of-range numbers are limited to the picture rather than failing.
+        let r = src.render(crop(-5, 2, 100, 100)).unwrap();
+        assert_eq!((r.width, r.height), (384, 96));
     }
 
     #[test]

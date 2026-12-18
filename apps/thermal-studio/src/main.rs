@@ -5,9 +5,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
+mod crop;
 mod printer;
 mod templates;
 
+use crop::CropEditor;
 use eframe::egui::{self, Color32, ColorImage, RichText, TextureHandle, TextureOptions};
 use printer::{Command, Event, PrinterWorker};
 use templates::TemplatesTab;
@@ -189,6 +191,9 @@ struct ImageTab {
     show_gray: bool,
     dirty: bool,
     preview: Preview,
+    /// The crop editor is showing in place of the preview.
+    cropping: bool,
+    crop_editor: CropEditor,
 }
 
 impl Default for ImageTab {
@@ -201,6 +206,8 @@ impl Default for ImageTab {
             show_gray: false,
             dirty: false,
             preview: Preview::default(),
+            cropping: false,
+            crop_editor: CropEditor::default(),
         }
     }
 }
@@ -400,11 +407,15 @@ impl eframe::App for Studio {
                         egui::ScrollArea::vertical().show(ui, |ui| self.image_controls(ui));
                     });
                 egui::CentralPanel::default().show(ui, |ui| {
-                    self.image.preview.show(
-                        ui,
-                        self.zoom,
-                        "Open or drop an image (PNG, JPEG, GIF, WebP, BMP)",
-                    )
+                    if self.image.cropping && self.image.source.is_some() {
+                        self.crop_view(ui);
+                    } else {
+                        self.image.preview.show(
+                            ui,
+                            self.zoom,
+                            "Open or drop an image (PNG, JPEG, GIF, WebP, BMP)",
+                        )
+                    }
                 });
             }
             Tab::Markdown => {
@@ -823,10 +834,15 @@ impl Studio {
     fn open_image(&mut self, path: PathBuf) {
         match thermal_raster::load_image(&path) {
             Ok(img) => {
-                self.image.source = Some(img);
-                self.image.path = Some(path);
-                self.image.gray = None;
-                self.image.dirty = true;
+                let tab = &mut self.image;
+                tab.source = Some(img);
+                tab.path = Some(path);
+                tab.gray = None;
+                // A crop belongs to the photo it was drawn on.
+                tab.opts.geometry.crop = None;
+                tab.crop_editor = CropEditor::default();
+                tab.cropping = false;
+                tab.dirty = true;
                 self.message = None;
             }
             Err(e) => self.message = Some(format!("{}: {e}", path.display())),
@@ -913,10 +929,33 @@ impl Studio {
         });
         ui.checkbox(&mut tab.show_gray, "Show grayscale (before dithering)");
 
-        egui::CollapsingHeader::new("Size & orientation")
+        egui::CollapsingHeader::new("Crop, size & orientation")
             .default_open(true)
             .show(ui, |ui| {
                 let g = &mut tab.opts.geometry;
+                ui.horizontal(|ui| {
+                    let label = if tab.cropping {
+                        "Done cropping"
+                    } else {
+                        "Crop…"
+                    };
+                    if ui
+                        .add_enabled(tab.source.is_some(), egui::Button::new(label))
+                        .on_hover_text("Choose the part of the photo to print")
+                        .clicked()
+                    {
+                        tab.cropping = !tab.cropping;
+                    }
+                    if ui
+                        .add_enabled(g.crop.is_some(), egui::Button::new("Reset crop"))
+                        .clicked()
+                    {
+                        g.crop = None;
+                    }
+                });
+                if let Some(src) = &tab.source {
+                    ui.label(RichText::new(crop_summary(g.crop, src)).small().weak());
+                }
                 ui.add(
                     egui::Slider::new(&mut g.width, 8..=paper::WIDTH_DOTS)
                         .step_by(8.0)
@@ -1012,6 +1051,40 @@ impl Studio {
             });
 
         if (tab.opts, tab.show_gray) != before {
+            tab.dirty = true;
+        }
+    }
+
+    /// The crop editor, shown instead of the preview while cropping.
+    fn crop_view(&mut self, ui: &mut egui::Ui) {
+        let tab = &mut self.image;
+        let Some(src) = &tab.source else { return };
+        let g = &mut tab.opts.geometry;
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Crop").strong());
+            ui.label(RichText::new(crop_summary(g.crop, src)).weak());
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button(RichText::new("Done").strong()).clicked() {
+                    tab.cropping = false;
+                }
+                if ui
+                    .add_enabled(g.crop.is_some(), egui::Button::new("Reset"))
+                    .clicked()
+                {
+                    g.crop = None;
+                    tab.dirty = true;
+                }
+            });
+        });
+        ui.label(
+            RichText::new(
+                "Drag the edges or corners to resize the box, inside it to move it, \
+                 or outside it to draw a new one.",
+            )
+            .small()
+            .weak(),
+        );
+        if tab.crop_editor.show(ui, src, g.rotation, &mut g.crop) {
             tab.dirty = true;
         }
     }
@@ -1252,6 +1325,15 @@ impl Studio {
         if tab.label != before {
             tab.dirty = true;
         }
+    }
+}
+
+/// How much of `src` the crop keeps, e.g. "Keeping 1200 × 800 of 4000 × 3000 px".
+fn crop_summary(crop: Option<thermal_raster::Crop>, src: &DynamicImage) -> String {
+    let (w, h) = (src.width(), src.height());
+    match crop.and_then(|c| c.within(w, h)) {
+        Some(c) => format!("Keeping {} × {} of {w} × {h} px", c.width, c.height),
+        None => format!("The whole photo, {w} × {h} px"),
     }
 }
 

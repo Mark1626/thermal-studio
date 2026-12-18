@@ -19,7 +19,8 @@ cargo run --release -p thermal-studio -- https://example.com # or make a QR code
 ```
 
 Write Markdown, load a photo or type a link for a QR code, adjust it with a live preview, then press **Print**.
-In Markdown, a fenced code block marked `qr` prints as a QR code.
+In Markdown, a fenced code block marked `qr` prints as a QR code. To print only part of a photo, press **Crop…** on
+the **Image** tab and drag the box; the part you keep is enlarged to fill the paper's width.
 
 The **Templates** tab has ready-made notes with a few blanks to fill in: a Wi-Fi card with a QR code that guests
 can scan, a checklist, a jar label with the date it was made and a use-by date, and a contact card whose QR code

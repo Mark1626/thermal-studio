@@ -1,6 +1,6 @@
 //! Turning arbitrary images into a grayscale buffer sized for the print head.
 //!
-//! Pipeline: rotate → linear-light luminance (alpha composited on white) →
+//! Pipeline: crop → rotate → linear-light luminance (alpha composited on white) →
 //! box pre-shrink + filtered resize in linear light → sRGB-encode → adjustments.
 
 use image::{DynamicImage, ImageBuffer, Luma, imageops::FilterType};
@@ -70,6 +70,41 @@ impl Rotation {
     }
 }
 
+/// The part of the source image to keep, in source pixels. It is applied before
+/// [`Rotation`], so rotating doesn't change which part is kept.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Crop {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl Crop {
+    /// This crop limited to a `width` × `height` image, keeping at least one pixel.
+    /// `None` if it keeps the whole image (or the image is empty).
+    pub fn within(self, width: u32, height: u32) -> Option<Crop> {
+        if width == 0 || height == 0 {
+            return None;
+        }
+        let x = self.x.min(width - 1);
+        let y = self.y.min(height - 1);
+        let c = Crop {
+            x,
+            y,
+            width: self.width.clamp(1, width - x),
+            height: self.height.clamp(1, height - y),
+        };
+        (c != Crop {
+            x: 0,
+            y: 0,
+            width,
+            height,
+        })
+        .then_some(c)
+    }
+}
+
 /// Resampling filter for the final resize step.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum ResizeFilter {
@@ -120,6 +155,8 @@ pub struct Geometry {
     pub upscale: bool,
     pub filter: ResizeFilter,
     pub rotation: Rotation,
+    /// Keep only this part of the image. The kept part is then sized to `width`.
+    pub crop: Option<Crop>,
 }
 
 impl Default for Geometry {
@@ -129,6 +166,7 @@ impl Default for Geometry {
             upscale: true,
             filter: ResizeFilter::default(),
             rotation: Rotation::None,
+            crop: None,
         }
     }
 }
@@ -178,9 +216,17 @@ impl Adjustments {
     }
 }
 
-/// Rotate, convert to luminance and resize. Cache this result: it is the slow
+/// Crop, rotate, convert to luminance and resize. Cache this result: it is the slow
 /// step, and [`adjust`] + dithering can be re-run cheaply on top of it.
 pub fn to_gray(img: &DynamicImage, geo: &Geometry) -> GrayF32 {
+    let cropped;
+    let img = match geo.crop.and_then(|c| c.within(img.width(), img.height())) {
+        Some(c) => {
+            cropped = img.crop_imm(c.x, c.y, c.width, c.height);
+            &cropped
+        }
+        None => img,
+    };
     let rotated;
     let img = match geo.rotation {
         Rotation::None => img,
@@ -474,6 +520,79 @@ mod tests {
             },
         );
         assert_eq!((g.width, g.height), (100, 50));
+    }
+
+    /// Black left half, white right half.
+    fn half_and_half(w: u32, h: u32) -> DynamicImage {
+        DynamicImage::ImageRgba8(RgbaImage::from_fn(w, h, |x, _| match x < w / 2 {
+            true => Rgba([0, 0, 0, 255]),
+            false => Rgba([255, 255, 255, 255]),
+        }))
+    }
+
+    #[test]
+    fn crop_keeps_only_the_chosen_part() {
+        let geo = Geometry {
+            width: 384,
+            crop: Some(Crop {
+                x: 50,
+                y: 0,
+                width: 50,
+                height: 25,
+            }),
+            ..Default::default()
+        };
+        let g = to_gray(&half_and_half(100, 100), &geo);
+        // The kept part is enlarged to the full width, keeping its 2:1 shape.
+        assert_eq!((g.width, g.height), (384, 192));
+        assert!(g.data.iter().all(|v| *v > 0.99));
+    }
+
+    #[test]
+    fn crop_is_applied_before_rotation() {
+        // The top 100 × 50 of a portrait image, turned on its side.
+        let geo = Geometry {
+            upscale: false,
+            rotation: Rotation::Cw90,
+            crop: Some(Crop {
+                x: 0,
+                y: 0,
+                width: 100,
+                height: 50,
+            }),
+            ..Default::default()
+        };
+        let g = to_gray(&half_and_half(100, 400), &geo);
+        assert_eq!((g.width, g.height), (50, 100));
+        // Clockwise, the source's black left half ends up on top.
+        assert!(g.get(25, 10) < 0.01 && g.get(25, 90) > 0.99);
+    }
+
+    #[test]
+    fn crop_is_limited_to_the_image() {
+        let c = Crop {
+            x: 90,
+            y: 500,
+            width: 50,
+            height: 50,
+        };
+        assert_eq!(
+            c.within(100, 100),
+            Some(Crop {
+                x: 90,
+                y: 99,
+                width: 10,
+                height: 1
+            })
+        );
+        let whole = Crop {
+            x: 0,
+            y: 0,
+            width: 999,
+            height: 999,
+        };
+        assert_eq!(whole.within(100, 100), None);
+        assert_eq!(c.within(0, 0), None);
     }
 
     #[test]

@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.unit.IntSize
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import java.time.LocalDate
@@ -28,6 +29,7 @@ import org.ossthermal.studio.ble.PrinterException
 import uniffi.thermal_ffi.AlgorithmInfo
 import uniffi.thermal_ffi.CatalogEntry
 import uniffi.thermal_ffi.Density
+import uniffi.thermal_ffi.ImageCrop
 import uniffi.thermal_ffi.ImagePreset
 import uniffi.thermal_ffi.ImageSettings
 import uniffi.thermal_ffi.ImageSource
@@ -135,6 +137,17 @@ class StudioViewModel(app: Application) : AndroidViewModel(app) {
     var imagePreview by mutableStateOf<Rendered?>(null)
         private set
 
+    /** A small upright copy of the open photo, shown while cropping. */
+    var imageThumbnail by mutableStateOf<ImageBitmap?>(null)
+        private set
+
+    /** Size of the open photo in pixels: crops are measured in these. */
+    var imageSize by mutableStateOf(IntSize.Zero)
+        private set
+
+    /** The crop editor is showing. */
+    var cropping by mutableStateOf(false)
+
     private var imageSource: ImageSource? = null
     private var imageJob: Job? = null
 
@@ -142,10 +155,15 @@ class StudioViewModel(app: Application) : AndroidViewModel(app) {
         tab = Tab.Image
         viewModelScope.launch {
             try {
-                val source = withContext(Dispatchers.Default) { decodeImageSource(getApplication(), uri) }
+                val decoded = withContext(Dispatchers.Default) { decodeImage(getApplication(), uri) }
                 imageSource?.close()
-                imageSource = source
+                imageSource = decoded.source
+                imageThumbnail = decoded.thumbnail
+                imageSize = IntSize(decoded.source.width(), decoded.source.height())
                 imageName = uri.lastPathSegment ?: "image"
+                // A crop belongs to the photo it was drawn on.
+                imageSettings = imageSettings.copy(crop = null)
+                cropping = false
                 renderImage(debounceMs = 0)
             } catch (e: CancellationException) {
                 throw e
@@ -160,8 +178,14 @@ class StudioViewModel(app: Application) : AndroidViewModel(app) {
         renderImage(debounceMs = 40)
     }
 
+    /** Keep only [crop] of the photo (`null` keeps all of it). */
+    fun setCrop(crop: ImageCrop?) {
+        if (crop != imageSettings.crop) updateImageSettings(imageSettings.copy(crop = crop))
+    }
+
     fun applyPreset(preset: ImagePreset) {
-        updateImageSettings(imagePreset(preset).copy(width = imageSettings.width, rotation = imageSettings.rotation))
+        val s = imageSettings
+        updateImageSettings(imagePreset(preset).copy(width = s.width, rotation = s.rotation, crop = s.crop))
     }
 
     fun autoThreshold() {

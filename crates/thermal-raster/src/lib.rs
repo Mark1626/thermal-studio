@@ -19,7 +19,7 @@ mod sketch;
 pub use bitmap::{Bitmap, HAlign};
 pub use dither::{Algorithm, DitherOptions, Kind, dither};
 pub use prepare::{
-    Adjustments, Geometry, GrayF32, ResizeFilter, Rotation, adjust, otsu_threshold, to_gray,
+    Adjustments, Crop, Geometry, GrayF32, ResizeFilter, Rotation, adjust, otsu_threshold, to_gray,
 };
 pub use qr::{QR_MIN_MODULE_DOTS, QrEcc, QrError, QrOptions, normalize_url, qr_code};
 

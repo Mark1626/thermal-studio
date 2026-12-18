@@ -9,6 +9,8 @@ import android.net.Uri
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.createBitmap
+import androidx.core.graphics.scale
+import kotlin.math.roundToInt
 import uniffi.thermal_ffi.ImageSource
 import uniffi.thermal_ffi.Raster
 
@@ -30,13 +32,16 @@ fun Raster.toImageBitmap(): ImageBitmap {
     return Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888).asImageBitmap()
 }
 
+/** A decoded photo: what Rust renders from, and a smaller upright copy to show while cropping. */
+class DecodedImage(val source: ImageSource, val thumbnail: ImageBitmap)
+
 /**
  * Decode any image Android understands (JPEG, PNG, WebP, HEIC, AVIF…), applying EXIF
  * rotation, flatten transparency onto white paper and hand straight RGBA to Rust.
  * Large photos are decoded at most [maxSide] px on the long side; the print head is
- * only 384 dots wide, so this loses nothing.
+ * only 384 dots wide, so this loses nothing. The thumbnail is at most [thumbnailSide] px.
  */
-fun decodeImageSource(context: Context, uri: Uri, maxSide: Int = 2048): ImageSource {
+fun decodeImage(context: Context, uri: Uri, maxSide: Int = 2048, thumbnailSide: Int = 1280): DecodedImage {
     val source = ImageDecoder.createSource(context.contentResolver, uri)
     val decoded = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
         decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
@@ -56,7 +61,13 @@ fun decodeImageSource(context: Context, uri: Uri, maxSide: Int = 2048): ImageSou
     decoded.recycle()
     val pixels = IntArray(w * h)
     flat.getPixels(pixels, 0, w, 0, 0, w, h)
-    flat.recycle()
+    val shrink = thumbnailSide.toFloat() / maxOf(w, h)
+    val thumbnail = if (shrink < 1f) {
+        flat.scale((w * shrink).roundToInt().coerceAtLeast(1), (h * shrink).roundToInt().coerceAtLeast(1))
+            .also { flat.recycle() }
+    } else {
+        flat
+    }
     val rgba = ByteArray(w * h * 4)
     for (i in pixels.indices) {
         val c = pixels[i]
@@ -65,5 +76,5 @@ fun decodeImageSource(context: Context, uri: Uri, maxSide: Int = 2048): ImageSou
         rgba[4 * i + 2] = c.toByte()
         rgba[4 * i + 3] = 0xFF.toByte()
     }
-    return ImageSource.fromRgba(w, h, rgba)
+    return DecodedImage(ImageSource.fromRgba(w, h, rgba), thumbnail.asImageBitmap())
 }

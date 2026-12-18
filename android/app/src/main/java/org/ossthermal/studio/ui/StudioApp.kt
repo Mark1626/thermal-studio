@@ -4,6 +4,7 @@ import android.Manifest
 import android.bluetooth.BluetoothAdapter
 import android.content.Intent
 import android.content.pm.PackageManager
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -71,6 +72,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -404,12 +406,59 @@ private fun ImageScreen(vm: StudioViewModel) {
         }
         return
     }
+    val thumbnail = vm.imageThumbnail
+    if (vm.cropping && thumbnail != null) {
+        CropScreen(vm, thumbnail)
+        return
+    }
     Column(Modifier.fillMaxSize()) {
         PaperPreview(vm.imagePreview, "Rendering…", Modifier.weight(1f))
         HorizontalDivider()
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
-            OutlinedButton(onClick = launchPicker) { Text("Change photo") }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = launchPicker) { Text("Change photo") }
+                OutlinedButton(onClick = { vm.cropping = true }, enabled = thumbnail != null) {
+                    Text(if (vm.imageSettings.crop == null) "Crop" else "Edit crop")
+                }
+            }
             ImageControls(vm)
+        }
+    }
+}
+
+/** The photo with a box to drag above the print preview, which follows along. */
+@Composable
+private fun CropScreen(vm: StudioViewModel, thumbnail: ImageBitmap) {
+    BackHandler { vm.cropping = false }
+    val s = vm.imageSettings
+    Column(Modifier.fillMaxSize()) {
+        CropEditor(
+            photo = thumbnail,
+            photoSize = vm.imageSize,
+            rotation = s.rotation,
+            crop = s.crop,
+            onCrop = vm::setCrop,
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                .padding(16.dp),
+        )
+        HorizontalDivider()
+        PaperPreview(vm.imagePreview, "Rendering…", Modifier.weight(1f))
+        HorizontalDivider()
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "Drag the corners or edges to resize, or inside to move.",
+                Modifier.weight(1f),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.outline,
+            )
+            TextButton(onClick = { vm.setCrop(null) }, enabled = s.crop != null) { Text("Reset") }
+            Button(onClick = { vm.cropping = false }) { Text("Done") }
         }
     }
 }

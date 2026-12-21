@@ -5,6 +5,17 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+// The app's version is the Rust workspace's (`[workspace.package] version` in Cargo.toml), so one
+// release tag names the same version on every platform. versionCode: 1.2.3 → 10203.
+val appVersion: String = providers.fileContents(rootProject.layout.projectDirectory.file("../Cargo.toml"))
+    .asText.get().lineSequence()
+    .firstNotNullOf { Regex("""^version\s*=\s*"(\d+)\.(\d+)\.(\d+)"""").find(it)?.groupValues }
+    .let { (_, major, minor, patch) -> "$major.$minor.$patch" }
+val appVersionCode: Int = appVersion.split(".").map(String::toInt).let { (major, minor, patch) ->
+    require(minor < 100 && patch < 100) { "versionCode needs minor and patch below 100: $appVersion" }
+    major * 10_000 + minor * 100 + patch
+}
+
 android {
     namespace = "org.ossthermal.studio"
     // Current AndroidX (Compose 1.12, core 1.19) must be compiled against API 37.
@@ -18,14 +29,30 @@ android {
         applicationId = "org.ossthermal.studio"
         minSdk = 33
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = appVersionCode
+        versionName = appVersion
         ndk { abiFilters += "arm64-v8a" }
+    }
+
+    // Release signing comes from the environment, so the keystore and its password never enter the
+    // repo: ANDROID_KEYSTORE_PATH, ANDROID_KEYSTORE_PASSWORD and ANDROID_KEY_ALIAS. Without them
+    // assembleRelease still works but produces an unsigned app-release-unsigned.apk, which phones won't
+    // install. Run it with `--no-daemon -Pkotlin.compiler.execution.strategy=in-process` so no Gradle or
+    // Kotlin daemon is left running with the password in its environment.
+    val keystore = providers.environmentVariable("ANDROID_KEYSTORE_PATH").orNull
+    signingConfigs {
+        if (keystore != null) create("release") {
+            storeFile = file(keystore)
+            storePassword = providers.environmentVariable("ANDROID_KEYSTORE_PASSWORD").get()
+            keyAlias = providers.environmentVariable("ANDROID_KEY_ALIAS").get()
+            keyPassword = storePassword // PKCS12 keystores use one password for the store and its key
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.findByName("release")
         }
     }
 

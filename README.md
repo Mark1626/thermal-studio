@@ -6,6 +6,20 @@ on the same Rust core.
 
 For how the printer's Bluetooth protocol was worked out, see [`RESEARCH.md`](RESEARCH.md).
 
+## Download
+
+Ready-made builds are on the [Releases](https://github.com/Mark1626/thermal-studio/releases) page. To build them
+yourself, see [Getting started](#getting-started).
+
+- **Android** (Android 13 or newer, 64-bit ARM): download `thermal-studio-…-android.apk` on your phone and open it.
+  The first time, Android asks you to allow installing apps from your browser or file manager.
+- **macOS** (Apple silicon, macOS 11 or newer): download `thermal-studio-…-macos-arm64.zip`, open it and move
+  **Thermal Studio** to Applications. The app isn't notarized by Apple, so macOS blocks it the first time you open
+  it: go to **System Settings → Privacy & Security**, scroll down and press **Open Anyway**. Allow Bluetooth access
+  when you first print. After an update macOS may ask for Bluetooth access again.
+
+`SHA256SUMS.txt` on each release lists the downloads' checksums.
+
 ## Getting started
 
 You need a recent Rust toolchain (1.85 or newer).
@@ -115,6 +129,7 @@ correction is raised automatically whenever that doesn't make the code bigger.
 cargo test --workspace
 cargo clippy --workspace --all-targets
 cargo run -p thermal-studio -- --screenshot shot.png   # render one frame of the app to PNG and exit
+apps/thermal-studio/macos/bundle.sh                    # build Thermal Studio.app and a zip in target/dist
 ```
 
 ## License

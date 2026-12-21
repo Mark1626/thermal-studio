@@ -50,6 +50,9 @@ echo "sdk.dir=$HOME/Library/Android/sdk" > local.properties                     
 
 Both outputs are git-ignored and regenerated when the Rust sources change.
 
+The app's `versionName` is the workspace version in the root `Cargo.toml`, and `versionCode` follows from it
+(`1.2.3` → `10203`).
+
 ## Install on a phone (wireless debugging, no cable)
 
 On the phone (Android 11+), go to **Settings → About phone** and tap **Build number** seven times. Then
